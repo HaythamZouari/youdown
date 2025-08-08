@@ -3,7 +3,7 @@ import os
 import shutil
 import subprocess
 
-app = Flask("youdown")
+app = Flask(__name__)
 
 HTML_FORM = '''
 <!DOCTYPE html>
