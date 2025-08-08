@@ -3,16 +3,19 @@ import os
 import shutil
 from threading import Thread
 import subprocess
+from werkzeug.utils import secure_filename
 
 app = Flask(__name__)
 
 DOWNLOAD_DIR = "yt_downloads"
+COOKIE_DIR = "cookies"
+os.makedirs(COOKIE_DIR, exist_ok=True)
 
 HTML_PAGE = '''
 <!DOCTYPE html>
 <html>
 <head>
-    <title>Youtube Downloader</title>
+    <title>Youtube Downloader avec Cookies & Proxy</title>
     <style>
         body { font-family: Arial; max-width: 700px; margin: auto; padding: 20px; }
         .file-list { margin-top: 30px; }
@@ -20,9 +23,9 @@ HTML_PAGE = '''
     </style>
 </head>
 <body>
-<h2>🎧 Youtube Downloader</h2>
+<h2>🎧 Youtube Downloader avancé</h2>
 
-<form method="post" action="/">
+<form method="post" action="/" enctype="multipart/form-data">
     <label>Lien vidéo ou playlist :</label><br>
     <input type="text" name="url" style="width:100%" required><br><br>
 
@@ -40,6 +43,12 @@ HTML_PAGE = '''
             <option value="best">Meilleure qualité</option>
         </select><br><br>
     </div>
+
+    <label>Fichier cookies YouTube (optionnel, format .txt):</label><br>
+    <input type="file" name="cookies_file" accept=".txt"><br><br>
+
+    <label>Proxy HTTP(S) (optionnel, ex: http://proxy-arab-country:port):</label><br>
+    <input type="text" name="proxy" placeholder="ex: http://tunisia-proxy:8080" style="width:100%"><br><br>
 
     <button type="submit">🚀 Lancer téléchargement</button>
 </form>
@@ -68,21 +77,35 @@ mp3Option.addEventListener('change', () => { resolutionsDiv.style.display = 'non
 </html>
 '''
 
-def yt_download(url, fmt, res):
+def yt_download(url, fmt, res, cookies_path=None, proxy=None):
     if os.path.exists(DOWNLOAD_DIR):
         shutil.rmtree(DOWNLOAD_DIR)
     os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
+    base_cmd = "yt-dlp"
+
+    # Format
     if fmt == "mp3":
-        cmd = f'yt-dlp -f "bestaudio" --extract-audio --audio-format mp3 -o "{DOWNLOAD_DIR}/%(title)s.%(ext)s" "{url}"'
+        format_cmd = '-f "bestaudio" --extract-audio --audio-format mp3'
     else:
         if res != "best":
             ytdlp_format = f'bestvideo[ext=mp4][height<={res}]+bestaudio[ext=m4a]/best[ext=mp4][height<={res}]'
         else:
             ytdlp_format = 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]'
-        cmd = f'yt-dlp -f "{ytdlp_format}" -o "{DOWNLOAD_DIR}/%(title)s.%(ext)s" "{url}"'
+        format_cmd = f'-f "{ytdlp_format}"'
+
+    output_cmd = f'-o "{DOWNLOAD_DIR}/%(title)s.%(ext)s"'
+
+    # Cookies
+    cookies_cmd = f'--cookies "{cookies_path}"' if cookies_path else ''
+
+    # Proxy
+    proxy_cmd = f'--proxy "{proxy}"' if proxy else ''
+
+    cmd = f'{base_cmd} {format_cmd} {cookies_cmd} {proxy_cmd} {output_cmd} "{url}"'
 
     subprocess.run(cmd, shell=True)
+
 
 @app.route("/", methods=["GET", "POST"])
 def index():
@@ -91,12 +114,21 @@ def index():
         fmt = request.form["format"]
         res = request.form.get("resolution", "best")
 
-        # Lancer téléchargement en arrière-plan
-        Thread(target=yt_download, args=(url, fmt, res), daemon=True).start()
+        cookies_path = None
+        if "cookies_file" in request.files:
+            file = request.files["cookies_file"]
+            if file and file.filename.endswith(".txt"):
+                filename = secure_filename(file.filename)
+                cookies_path = os.path.join(COOKIE_DIR, filename)
+                file.save(cookies_path)
 
+        proxy = request.form.get("proxy", None)
+        if proxy == '':
+            proxy = None
+
+        Thread(target=yt_download, args=(url, fmt, res, cookies_path, proxy), daemon=True).start()
         return redirect(url_for('index'))
 
-    # Liste fichiers téléchargés
     files = []
     if os.path.exists(DOWNLOAD_DIR):
         files = sorted(os.listdir(DOWNLOAD_DIR))
@@ -106,6 +138,7 @@ def index():
 @app.route("/downloads/<path:filename>")
 def download_file(filename):
     return send_from_directory(DOWNLOAD_DIR, filename, as_attachment=True)
+
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=10000)
